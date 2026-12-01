@@ -99,7 +99,7 @@ def _object_id(valor: str) -> ObjectId:
     try:
         return ObjectId(valor)
     except (InvalidId, TypeError):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario no encontrado")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario no encontrado") from None
 
 
 class UsuarioRepository:
@@ -278,7 +278,7 @@ def usuario_actual(
         payload = jwt.decode(credenciales.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         usuario = repo.por_id(payload["sub"])
     except (jwt.PyJWTError, KeyError, HTTPException):
-        raise no_autorizado
+        raise no_autorizado from None
     if not usuario or not usuario["activo"]:
         raise no_autorizado
     return usuario
@@ -287,6 +287,20 @@ def usuario_actual(
 def requiere_permiso(permiso: str):
     """Uso:  Depends(requiere_permiso("ejecutar_etl"))  en cualquier ruta."""
     roles_permitidos = PERMISOS[permiso][2]
+
+    def verificador(usuario: dict = Depends(usuario_actual)) -> dict:
+        if usuario["rol"] not in roles_permitidos:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "Tu rol no tiene permiso para esta acción"
+            )
+        return usuario
+
+    return verificador
+
+
+def requiere_alguno(*permisos: str):
+    """Permite el acceso si el rol del usuario tiene al menos uno de los permisos indicados."""
+    roles_permitidos = {rol for p in permisos for rol in PERMISOS[p][2]}
 
     def verificador(usuario: dict = Depends(usuario_actual)) -> dict:
         if usuario["rol"] not in roles_permitidos:
@@ -364,7 +378,7 @@ def crear_usuario(datos: UsuarioCrear, _: dict = Depends(requiere_permiso("gesti
     try:
         repo.crear(doc)
     except DuplicateKeyError:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe un usuario con ese correo")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ya existe un usuario con ese correo") from None
     return a_salida(doc)
 
 
@@ -411,7 +425,7 @@ def etl_ejecutar(_: dict = Depends(requiere_permiso("ejecutar_etl"))):
     try:
         return servicios.ejecutar_etl()
     except Exception as error:  # noqa: BLE001
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Falló el ETL: {error}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Falló el ETL: {error}") from error
 
 
 # --- CU6: Reentrenar modelo predictivo (solo Analista) ----------------------
@@ -420,4 +434,61 @@ def modelo_reentrenar(_: dict = Depends(requiere_permiso("entrenar_modelo"))):
     try:
         return servicios.reentrenar_modelo()
     except Exception as error:  # noqa: BLE001
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Falló el entrenamiento: {error}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Falló el entrenamiento: {error}") from error
+
+
+# --- Consultas de datos y predicciones (Analista y Consultor) ---------------
+_VER_DATOS = ("consultar_incidentes", "resumen_ejecutivo")
+_VER_PREDICCIONES = ("entrenar_modelo", "consultar_metricas", "predicciones_departamento")
+
+
+def _filtros(anio_min: Optional[int], anio_max: Optional[int], departamento: Optional[str],
+             codigo_dane: Optional[str], municipio: Optional[str], tipologia: Optional[str]) -> dict:
+    return {"anio_min": anio_min, "anio_max": anio_max, "departamento": departamento,
+            "codigo_dane": codigo_dane, "municipio": municipio, "tipologia": tipologia}
+
+
+@app.get("/incidentes", tags=["Datos"])
+def incidentes(
+    pagina: int = 1, tamanio: int = 50, anio_min: Optional[int] = None, anio_max: Optional[int] = None,
+    departamento: Optional[str] = None, codigo_dane: Optional[str] = None, municipio: Optional[str] = None,
+    tipologia: Optional[str] = None, _: dict = Depends(requiere_permiso("consultar_incidentes")),
+):
+    """Detalle paginado de los registros, con los filtros del dashboard (código DANE incluido)."""
+    return servicios.consultar_incidentes(
+        pagina=pagina, tamanio=tamanio,
+        **_filtros(anio_min, anio_max, departamento, codigo_dane, municipio, tipologia))
+
+
+@app.get("/indicadores", tags=["Datos"])
+def indicadores(
+    anio_min: Optional[int] = None, anio_max: Optional[int] = None, departamento: Optional[str] = None,
+    codigo_dane: Optional[str] = None, municipio: Optional[str] = None, tipologia: Optional[str] = None,
+    _: dict = Depends(requiere_alguno(*_VER_DATOS)),
+):
+    """Total de casos, departamento y tipología más frecuentes y variación anual."""
+    return servicios.indicadores(**_filtros(anio_min, anio_max, departamento, codigo_dane, municipio, tipologia))
+
+
+@app.get("/comparacion", tags=["Datos"])
+def comparacion(
+    departamento_a: str, departamento_b: str, anio_min: Optional[int] = None, anio_max: Optional[int] = None,
+    _: dict = Depends(requiere_permiso("consultar_incidentes")),
+):
+    """Compara las métricas de dos departamentos."""
+    return servicios.comparar_departamentos(departamento_a, departamento_b, anio_min=anio_min, anio_max=anio_max)
+
+
+@app.get("/predicciones", tags=["Predicción"])
+def predicciones(limite: int = 200, _: dict = Depends(requiere_alguno(*_VER_PREDICCIONES))):
+    """Historial de predicciones guardadas por el modelo (más recientes primero)."""
+    return servicios.predicciones_guardadas(limite)
+
+
+@app.get("/predicciones/departamentos", tags=["Predicción"])
+def predicciones_departamentos(_: dict = Depends(requiere_alguno(*_VER_PREDICCIONES))):
+    """Tipología con más casos estimados el siguiente año, por departamento."""
+    try:
+        return servicios.prediccion_por_departamento()
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Falló la predicción: {error}") from error

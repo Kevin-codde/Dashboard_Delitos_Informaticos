@@ -12,6 +12,18 @@ streamlit
 plotly
 pandas
 requests
+# --- datos, modelo y reportes ---
+numpy
+scikit-learn
+prophet
+unidecode
+tinydb
+reportlab
 # --- pruebas ---
 pytest
 pytest-cov
+pypdf
+mongomock
+# --- opcionales: extremo a extremo (Playwright) y carga (Locust) ---
+# playwright
+# locust

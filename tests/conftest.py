@@ -167,6 +167,7 @@ def datos_falsos(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "backend.db", db)
     monkeypatch.setitem(sys.modules, "ml.modelo", ml)
+    _vaciar_cache_streamlit()
     return df
 
 
@@ -198,3 +199,79 @@ def puente_front_back(cliente, monkeypatch):
     monkeypatch.setattr(requests, "post", lambda url, **kw: llamar("POST", url, **kw))
     monkeypatch.setattr(requests, "get", lambda url, **kw: llamar("GET", url, **kw))
     monkeypatch.setattr(requests, "request", lambda metodo, url, **kw: llamar(metodo, url, **kw))
+
+
+# ---------------------------------------------------------------------------
+# Datos de demostración con historia suficiente (modelo, API de datos y reportes)
+# ---------------------------------------------------------------------------
+MESES_ES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
+            "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+
+
+def df_historia(anio_inicio=2016, anio_fin=2025, ultimo_mes=12) -> pd.DataFrame:
+    """Casos mensuales por departamento y tipología, con tendencia creciente (resultado conocido)."""
+    filas = []
+    ubicaciones = (("ANTIOQUIA", "MEDELLIN", "05"), ("VALLE DEL CAUCA", "CALI", "76"))
+    for i, anio in enumerate(range(anio_inicio, anio_fin + 1)):
+        for mes in range(1, 13):
+            if anio == anio_fin and mes > ultimo_mes:
+                continue
+            for depto, muni, dane in ubicaciones:
+                for tipo, base in (("269A", 4), ("269G", 3), ("269I", 8)):
+                    filas.append({
+                        "fecha": f"{anio}-{mes:02d}-15", "anio": anio, "mes_num": mes,
+                        "mes_nombre": MESES_ES[mes - 1], "departamento": depto, "codigo_dane_depto": dane,
+                        "municipio": muni, "tipologia": tipo,
+                        "cantidad": int(base * (1 + 0.2 * i) + (mes % 3)),
+                    })
+    return pd.DataFrame(filas)
+
+
+@pytest.fixture
+def bd_demo(monkeypatch):
+    """backend.db real, pero sobre una base mongomock aislada y vacía (no toca ninguna base real)."""
+    import pymongo
+
+    import backend.db as db
+
+    # pymongo.MongoClient es el real si hay MongoDB encendido (CI) y mongomock si no (ver _elegir_motor_bd)
+    cliente_mongo = pymongo.MongoClient(os.environ["MONGO_URI"])
+    base = cliente_mongo["bi_delitos_test"]
+    motor = {"type": "mongodb", "client": cliente_mongo, "db": base}
+    monkeypatch.setattr(db, "get_db_engine", lambda: motor)
+    yield db
+    for nombre in (db.COLLECTION_NAME, db.COL_HECHOS, db.COL_DIM_TIEMPO, db.COL_DIM_UBICACION,
+                   db.COL_DIM_TIPOLOGIA, db.COL_DIM_ATAQUE, db.COL_PREDICCIONES):
+        base.drop_collection(nombre)
+
+
+@pytest.fixture
+def bd_cargada(bd_demo):
+    """La base de demostración ya cargada con df_historia() mediante cargar_datos_nosql."""
+    df = df_historia()
+    bd_demo.cargar_datos_nosql(df)
+    return bd_demo, df
+
+
+def _vaciar_cache_streamlit():
+    """La caché de Streamlit vive en el proceso: se limpia para que cada prueba lea sus propios datos."""
+    import streamlit as st
+
+    st.cache_data.clear()
+
+
+@pytest.fixture
+def front_con_historia(monkeypatch):
+    """Front sobre datos con historia: backend.db falso (guarda predicciones en memoria) y ml.modelo real."""
+    df = df_historia()
+    guardadas = []
+    db = types.ModuleType("backend.db")
+    db.consultar_datos_filtrados = lambda anio_range=None, meses=None, departamento="TODOS", \
+        municipio="TODOS", tipologias=None: df
+    db.obtener_metadatos_estado = lambda: (len(df), "2016 - 2025", 2, 3)
+    db.guardar_predicciones = lambda docs: guardadas.extend(docs) or len(docs)
+    db.listar_predicciones = lambda limite=200: list(guardadas)
+    monkeypatch.setitem(sys.modules, "backend.db", db)
+    _vaciar_cache_streamlit()
+    yield df, guardadas
+    _vaciar_cache_streamlit()
