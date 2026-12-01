@@ -2,6 +2,7 @@
 auth.py - Conexión del frontend (Streamlit) con el backend de login (FastAPI).
 Maneja el inicio/cierre de sesión y las llamadas a la API con el token JWT.
 """
+import inspect
 import os
 
 import requests
@@ -11,6 +12,10 @@ API_URL = os.getenv("API_URL", "http://localhost:8000")
 TIMEOUT = 5  # segundos
 
 _CLAVES_SESION = ("token", "nombre", "rol", "menu")
+
+# Streamlit >= 1.50 usa width="stretch"; las versiones anteriores, use_container_width.
+_ANCHO = ({"width": "stretch"} if "width" in inspect.signature(st.form_submit_button).parameters
+          else {"use_container_width": True})
 
 
 def _headers() -> dict:
@@ -88,18 +93,24 @@ def api(metodo: str, ruta: str, **kwargs):
 
 
 def pantalla_login() -> None:
-    """Formulario de inicio de sesión (CU1)."""
-    st.title("🛡️ Dashboard BI: Delitos Informáticos en Colombia")
-    st.caption("Inicia sesión para continuar")
-    _, centro, _ = st.columns([1, 2, 1])
+    """Formulario de inicio de sesión (CU1) en una tarjeta centrada. Toma los colores del tema
+    activo (claro u oscuro) con el CSS que inyecta app.py."""
+    _, centro, _ = st.columns([1, 1.15, 1])
     with centro:
-        with st.form("form_login"):
-            email = st.text_input("Correo")
-            password = st.text_input("Contraseña", type="password")
-            enviar = st.form_submit_button("Iniciar sesión", use_container_width=True)
-        if enviar:
-            ok, mensaje = login(email.strip(), password)
-            if ok:
-                st.rerun()
-            else:
-                st.error(mensaje)
+        st.write("")
+        with st.container(border=True, key="card-login"):
+            st.markdown('<div class="login-logo">🛡️</div>', unsafe_allow_html=True)
+            st.title("Dashboard BI: Delitos Informáticos en Colombia")
+            st.caption("Inicia sesión para continuar")
+            with st.form("form_login", border=False):
+                email = st.text_input("Correo", placeholder="nombre@correo.com")
+                password = st.text_input("Contraseña", type="password", placeholder="Tu contraseña")
+                enviar = st.form_submit_button("Iniciar sesión", type="primary", **_ANCHO)
+            if enviar:
+                ok, mensaje = login(email.strip(), password)
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(mensaje)
+            st.markdown('<p class="login-ayuda">¿Olvidaste tu contraseña? Pídele a un administrador '
+                        'que la restablezca.</p>', unsafe_allow_html=True)

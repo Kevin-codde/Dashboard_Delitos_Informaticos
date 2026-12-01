@@ -5,14 +5,32 @@ Soporta delimitadores por punto y coma (;) o coma (,), codificación Latin-1/CP1
 y columnas AÑO/MES/DIA separadas (Dataset 4v6r-wu98).
 """
 
+import os
+import re
 import sys
 import time
+
 import pandas as pd
-import re
 from unidecode import unidecode
-from backend.db import cargar_datos_nosql
+
+RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if RAIZ not in sys.path:  # permite ejecutar `python etl/etl.py` sin definir PYTHONPATH
+    sys.path.insert(0, RAIZ)
+
+from backend.dane import codigo_departamento  # noqa: E402
+from backend.db import cargar_datos_nosql  # noqa: E402
 
 NOMBRE_ARCHIVO = "delitos_informaticos.csv"
+
+
+def resolver_ruta_csv(nombre: str = NOMBRE_ARCHIVO) -> str:
+    """Ubica el CSV: variable CSV_DATOS, la carpeta actual, la raíz del proyecto o la carpeta data/."""
+    if os.getenv("CSV_DATOS"):
+        return os.environ["CSV_DATOS"]
+    for candidato in (nombre, os.path.join(RAIZ, nombre), os.path.join(RAIZ, "data", nombre)):
+        if os.path.exists(candidato):
+            return candidato
+    return nombre  # el ETL informa que no lo encontró
 
 # Mapeo de nombres y abreviaturas de meses en español a su número correspondiente
 MESES_NUM_MAP = {
@@ -174,6 +192,8 @@ def inspeccionar_y_limpiar_csv(ruta_csv: str):
     df['municipio'] = df_raw[col_muni].apply(normalizar_texto) if col_muni else "NO REPORTADO"
     df['tipologia'] = df_raw[col_delito].apply(normalizar_texto) if col_delito else "NO REPORTADO"
 
+    df['codigo_dane_depto'] = df['departamento'].map(codigo_departamento)
+
     # Cantidad
     if col_cantidad and col_cantidad in df_raw.columns:
         df['cantidad'] = pd.to_numeric(df_raw[col_cantidad], errors='coerce').fillna(1).astype(int)
@@ -202,10 +222,11 @@ def inspeccionar_y_limpiar_csv(ruta_csv: str):
 
     # Carga a NoSQL
     print("\nCargando datos a la base de datos NoSQL...")
-    columnas_finales = ['fecha', 'anio', 'mes_num', 'mes_nombre', 'departamento', 'municipio', 'tipologia', 'cantidad']
+    columnas_finales = ['fecha', 'anio', 'mes_num', 'mes_nombre', 'departamento', 'codigo_dane_depto',
+                        'municipio', 'tipologia', 'cantidad']
     cargar_datos_nosql(df_clean[columnas_finales])
     print("[ETL FINALIZADO CON ÉXITO]")
 
 
 if __name__ == "__main__":
-    inspeccionar_y_limpiar_csv(NOMBRE_ARCHIVO)
+    inspeccionar_y_limpiar_csv(resolver_ruta_csv())

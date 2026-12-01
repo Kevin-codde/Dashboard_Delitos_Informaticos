@@ -17,3 +17,6 @@ requests
 httpx
 pytest
 pytest-cov
+unidecode
+prophet
+reportlab
