@@ -127,3 +127,8 @@ El flujo de GitHub Actions (`.github/workflows/ci.yml`) corre las pruebas con Mo
 - Con series anuales cortas, la línea base (repetir el último año) tiene menos error que Prophet y
   Random Forest; el tablero lo informa en *Métricas*.
 - Los reportes de Power BI se muestran incrustados (enlaces públicos de *Publicar en la web*).
+
+
+
+## Link del video
+https://youtu.be/5W5n-zZOLe4
